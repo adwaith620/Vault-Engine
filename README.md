@@ -1,6 +1,6 @@
 # Vault Engine
 
-A read-only CLI for discovering Markdown, counting text and finding matching lines in a local vault. Phase 1.5 reads the filesystem on each invocation. There is no index, background process, network client or note editor.
+A read-only CLI for discovering Markdown, counting text and finding matching lines in a local vault. The CLI reads the filesystem on each invocation. There is no index, background process, network client or note editor.
 
 **Status** — Feasibility prototype. Verified on Windows 11 x64 with [Blood 0.0.30](https://github.com/anomalyco/blood/releases/tag/v0.0.30). Use synthetic fixtures while evaluating the pre-alpha toolchain and containment policy.
 
@@ -50,6 +50,8 @@ blood build -o bin/vault-engine.exe
 
 On Windows, run `./tests/races.ps1` with symlink creation enabled to exercise concurrent replacements. A file can appear in scan even when a data lock prevents reading its body.
 
+Use `./bench/measure.ps1 -Separate` to give each command a newly generated tree. Search and stats read up to four adjacent notes concurrently and emit results in traversal order.
+
 The scripts create unique synthetic folders under the system temporary directory by default. Use `-Scratch` with an existing local scratch directory to choose a different location. They leave generated data there for inspection. The CLI tests create links, including a junction loop on Windows. Avoid recursive tools that follow links.
 
-[Setup and compiler findings](docs/setup.md) · [Architecture](docs/architecture.md) · [Phase 1 baseline](bench/results.md) · [Phase 1.5 measurements](bench/phase15.md) · [Roadmap](docs/roadmap.md) · [MIT license](LICENSE)
+[Setup and compiler findings](docs/setup.md) · [Architecture](docs/architecture.md) · [Phase 1 baseline](bench/results.md) · [Phase 1.5 measurements](bench/phase15.md) · [Windows first-read investigation](bench/first-read.md) · [Roadmap](docs/roadmap.md) · [MIT license](LICENSE)
