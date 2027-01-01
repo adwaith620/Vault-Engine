@@ -150,3 +150,27 @@ priv fn read_index(store: std.os.DirFd) -> Option<Snapshot> needs { std.os.Libc,
     if a is .Ok(.None) && b is .Ok(.None) { return .None }
     fail std.os.Errno { code: std.os.EINVAL }
 }
+
+priv fn publish(store: std.os.DirFd, snapshot: Snapshot) needs { std.os.Libc } fails { std.os.Errno } {
+    let data = encode_index(snapshot)
+    if data.len() > MAX_INDEX { fail std.os.Errno { code: std.os.EINVAL } }
+    let name = if snapshot.generation % 2 == 1 { FIRST } else { SECOND }
+    let flags = std.os.O_RDWR | std.os.O_CREAT | std.os.o_nofollow()
+    let fd = store.open_at_bytes(std.bytes.of_str(name), flags, 384)?
+    defer std.os.close_quiet(move fd)
+    let meta = std.sys.stat_meta(fd.fstat()?)
+    validate_file(meta)?
+    if meta.len > 0 {
+        if meta.len < 4 { fail std.os.Errno { code: std.os.EINVAL } }
+        let header = read_exact(fd, 4) catch { _ => { fail std.os.Errno { code: std.os.EINVAL } } }
+        if header != "VE1 " { fail std.os.Errno { code: std.os.EINVAL } }
+    }
+    std.os.ftruncate(mut fd, 0)?
+    let offset: u64 = 0
+    while offset < data.len() {
+        let wrote = fd.pwrite(data[offset..data.len()], offset)?
+        if wrote == 0 { fail std.os.Errno { code: std.os.EINVAL } }
+        offset += wrote
+    }
+    std.os.sync(fd)?
+}
