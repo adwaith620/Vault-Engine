@@ -70,3 +70,25 @@ priv fn append_record(path: str, note: Loaded, mut cache: Cache) fails { std.os.
     cache.next.records.push(Record { path: path.clone(), stamp: sig, body: body.clone(), words: t.words, chars: t.chars })
     cache.read += 1
 }
+
+priv fn refresh(store: std.os.DirFd, root: std.os.DirFd, opt: Options, mut t: Totals)
+    needs { std.os.Libc, std.tasks.Tasks, std.sys.Random, std.sys.Stdio } fails { std.os.Errno, std.sys.IoError } {
+    let flags = std.os.O_RDWR | std.os.O_CREAT | std.os.o_nofollow()
+    let lock = store.open_at_bytes(std.bytes.of_str("vault-engine.lock"), flags, 384)?
+    defer std.os.close_quiet(move lock)
+    validate_file(std.sys.stat_meta(lock.fstat()?))?
+    std.os.flock(lock, .ExclusiveNonBlocking)?
+    let cache = prepare(read_index(store)?, dir_id(root)?, opt.ignored)?
+    collect(root, "", 0, opt, mut cache)?
+    t.reused = cache.reused
+    t.read = cache.read
+    t.files = cache.next.records.len()
+    t.dirs = cache.next.dirs
+    t.bytes = cache.bytes
+    if cache.read > 0 || cache.next.records.len() != cache.previous.records.len() || cache.next.dirs != cache.previous.dirs || cache.previous.generation == 0 {
+        if cache.previous.generation == std.u64.MAX { fail std.os.Errno { code: std.os.EINVAL } }
+        cache.next.generation += 1
+        publish(store, cache.next)?
+        t.written = true
+    }
+}

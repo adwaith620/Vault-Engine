@@ -12,7 +12,6 @@ priv struct Options {
     query: str,
 }
 
-@derive(Copy)
 priv struct Totals {
     files: u64 = 0,
     dirs: u64 = 0,
@@ -22,6 +21,9 @@ priv struct Totals {
     failed: u64 = 0,
     dir_errors: u64 = 0,
     matches: u64 = 0,
+    read: u64 = 0,
+    reused: u64 = 0,
+    written: bool = false,
 }
 
 priv fn options(args: Vec<str>) -> Option<Options> {
