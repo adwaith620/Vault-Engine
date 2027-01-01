@@ -92,6 +92,17 @@ priv fn descend_checked(move dir: std.os.DirFd, parts: Vec<str>, i: u64, exclude
     descend_checked(move child, parts, i + 1, excluded)?
 }
 
+priv fn read_exact(fd: std.os.Fd, len: u64) -> str needs { std.os.Libc } fails { std.os.Errno, std.Malformed } {
+    let buf = std.bytes.Bytes.zeroed(len)
+    let offset: u64 = 0
+    while offset < len {
+        let n = fd.read(mut buf.slice_mut(offset, len))?
+        if n == 0 { fail std.os.Errno { code: std.os.EINVAL } }
+        offset += n
+    }
+    std.bytes.Bytes.into_str(move buf)?
+}
+
 priv fn encode_index(s: Snapshot) -> str {
     let data = std.json.encode(s)
     "VE1 ${std.hash.crc32(data)}\n$data"
@@ -106,4 +117,36 @@ priv fn decode_index(text: str) -> Snapshot fails { std.os.Errno } {
     let s = std.json.decode<Snapshot>(data) catch { _ => { fail std.os.Errno { code: std.os.EINVAL } } }
     if s.version != 1 { fail std.os.Errno { code: std.os.EINVAL } }
     s
+}
+
+priv fn read_slot(store: std.os.DirFd, name: str) -> Option<Snapshot> needs { std.os.Libc } fails { std.os.Errno } {
+    let fd = store.open_at_bytes(std.bytes.of_str(name), std.os.O_RDONLY | std.os.o_nofollow() | std.os.O_NONBLOCK, 0) catch {
+        std.os.Errno { code } => {
+            if code == std.os.ENOENT { return .None }
+            fail std.os.Errno { code }
+        },
+    }
+    defer std.os.close_quiet(move fd)
+    let meta = std.sys.stat_meta(fd.fstat()?)
+    validate_file(meta)?
+    if meta.len > MAX_INDEX { fail std.os.Errno { code: std.os.EINVAL } }
+    let contents = read_exact(fd, meta.len) catch { _ => { fail std.os.Errno { code: std.os.EINVAL } } }
+    let s = decode_index(contents)?
+    if s.generation == 0 || (s.generation % 2 == 1) != (name == FIRST) { fail std.os.Errno { code: std.os.EINVAL } }
+    .Some(s)
+}
+
+priv fn read_index(store: std.os.DirFd) -> Option<Snapshot> needs { std.os.Libc, std.sys.Stdio } fails { std.os.Errno, std.sys.IoError } {
+    let a = try read_slot(store, FIRST)
+    let b = try read_slot(store, SECOND)
+    if a is .Err(_) || b is .Err(_) {
+        std.sys.Stdio.write_err_bytes("Warning: unreadable index slot. Using a valid generation if available.\n")?
+    }
+    if a is .Ok(.Some(left)) {
+        if b is .Ok(.Some(right)) && right.generation > left.generation { return .Some(right.clone()) }
+        return .Some(left.clone())
+    }
+    if b is .Ok(.Some(right)) { return .Some(right.clone()) }
+    if a is .Ok(.None) && b is .Ok(.None) { return .None }
+    fail std.os.Errno { code: std.os.EINVAL }
 }
