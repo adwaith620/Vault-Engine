@@ -1,5 +1,5 @@
 #requires -Version 7.2
-param([string]$Scratch = [IO.Path]::GetTempPath(), [ValidateRange(1,25)][int]$Runs = 5)
+param([switch]$Separate,[string]$Scratch = [IO.Path]::GetTempPath(), [ValidateRange(1,25)][int]$Runs = 5)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/../tests/process.ps1"
 $area = New-SyntheticFolder $Scratch 've-bench'
@@ -32,16 +32,20 @@ function Measure-CommandRun([string]$Verb,[string]$Root,[int]$Count,[int]$Iterat
 Measure-CommandRun '--version' '' 0 0 $false
 foreach ($i in 1..$Runs) { Measure-CommandRun '--version' '' 0 $i $false }
 foreach ($n in 100,1000,10000) {
-    $root = New-Item -ItemType Directory "$area/$n"
-    for ($i = 0; $i -lt $n; $i++) {
-        $d = [int][Math]::Floor($i/100)
-        if ($i % 100 -eq 0) { $dir = New-Item -ItemType Directory "$root/group-$d" }
-        $key = if ($i % 100 -eq 0) { 'needle' } else { 'filler' }
-        $note = "---`ncategory: demo`n---`n# Note $($i.ToString('D5'))`n[[Index]] $key`n" + ("plain words for a synthetic document.`n" * 6)
-        [IO.File]::WriteAllText("$dir/$($i.ToString('D5')).md",$note)
-    }
-    Write-Host "$n notes of $([Text.Encoding]::UTF8.GetByteCount($note)) bytes each"
-    foreach ($verb in 'scan','stats','search') {
+    $commands = if ($Separate) { "scan","search","stats" } else { "scan","stats","search" }
+    foreach ($verb in $commands) {
+        if ($Separate -or $verb -eq "scan") {
+            $root = New-Item -ItemType Directory "$area/$n-$verb"
+            for ($i = 0; $i -lt $n; $i++) {
+                $d = [int][Math]::Floor($i/100)
+                if ($i % 100 -eq 0) { $dir = New-Item -ItemType Directory "$root/group-$d" }
+                $key = if ($i % 100 -eq 0) { 'needle' } else { 'filler' }
+                $note = "---`ncategory: demo`n---`n# Note $($i.ToString('D5'))`n[[Index]] $key`n" + ("plain words for a synthetic document.`n" * 6)
+                [IO.File]::WriteAllText("$dir/$($i.ToString('D5')).md",$note)
+            }
+            Write-Host "$n notes of $([Text.Encoding]::UTF8.GetByteCount($note)) bytes each"
+        }
+        Write-Host "$verb $n"
         foreach ($i in 0..$Runs) { Measure-CommandRun $verb $root.FullName $n $i $false }
         Measure-CommandRun $verb $root.FullName $n 0 $true
         $records | Export-Csv "$area/measurements.csv"
