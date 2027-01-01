@@ -1,0 +1,25 @@
+namespace vault_engine
+
+priv const FIRST: str = "vault-engine.a"
+priv const SECOND: str = "vault-engine.b"
+priv const MAX_INDEX: u64 = 268435456
+
+@derive(std.Json, Eq, Copy)
+priv struct Identity { dev: u64, low: u64, high: u64 }
+
+@derive(std.Json, Eq, Copy)
+priv struct Stamp {
+    id: Identity,
+    size: u64,
+    modified: i64,
+    changed: i64,
+}
+
+priv fn identity(st: std.sys.Stat) -> Identity fails { std.os.Errno } {
+    let .Some(id) = st.file_id() else { fail std.os.Errno { code: std.os.EINVAL } }
+    Identity { dev: id.dev, low: id.low, high: id.high }
+}
+
+priv fn stamp(st: std.sys.Stat) -> Stamp fails { std.os.Errno } {
+    Stamp { id: identity(st)?, size: st.len, modified: st.modified.ns, changed: st.changed.ns }
+}
