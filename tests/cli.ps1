@@ -74,13 +74,15 @@ $edge = New-Item -ItemType Directory "$area/edge"
 [IO.File]::WriteAllText("$edge/large.md",('x' * 1048576) + " lateMATCH`e[31m")
 [IO.File]::WriteAllBytes("$edge/bad.md",[byte[]](255,254))
 [IO.File]::WriteAllText("$edge/busy.md",'LOCKED_CANARY')
+[IO.File]::WriteAllText("$edge/a.md","lateMATCH")
 $lock = [IO.File]::Open("$edge/busy.md",'Open','ReadWrite','None')
 try {
     $lockedScan = Invoke-EngineProcess @('scan',$edge)
     Assert-Case ($lockedScan.Code -eq 0 -and $lockedScan.Out.Contains('busy.md')) 'Windows metadata accessible during data lock'
     $mixed = Invoke-EngineProcess @('search',$edge,'latematch')
     Assert-Case ($mixed.Code -eq 1 -and $mixed.Err.Contains('bad.md') -and $mixed.Err.Contains('busy.md') -and $mixed.Err.Contains('failed_files=2')) 'bad UTF-8 and locked file'
-    Assert-Case ($mixed.Out.Contains('lateMATCH') -and !$mixed.Out.Contains("`e") -and $mixed.Out.Length -lt 225) 'long line and terminal controls'
+    Assert-Case ($mixed.Out.Contains('lateMATCH') -and !$mixed.Out.Contains("`e") -and $mixed.Out.Length -lt 250) 'long line and terminal controls'
+    Assert-Case ($mixed.Out.StartsWith("a.md:1:lateMATCH") -and $mixed.Out.Contains("large.md:1:") -and $mixed.Err.Contains("matching_lines=2 ")) 'ordered batch with failures'
     Assert-Case (!$mixed.Err.Contains('lateMATCH')) 'no snippets in diagnostics'
 } finally { $lock.Dispose() }
 $huge = [IO.File]::Create("$edge/oversized.md")
