@@ -55,6 +55,19 @@ priv fn child_dir(dir: std.os.DirFd, name: str, path: str, depth: u64, opt: Opti
     walk(child, "$path/", depth + 1, opt, mut t)?
 }
 
+priv fn has_batch(entries: Vec<std.sys.DirEntry>, i: u64) -> bool {
+    i + 3 < entries.len() && markdown(entries[i]) && markdown(entries[i+1]) && markdown(entries[i+2]) && markdown(entries[i+3])
+}
+
+priv fn load_batch(dir: std.os.DirFd, entries: Vec<std.sys.DirEntry>, i: u64) -> (Loaded, Loaded, Loaded, Loaded)
+    needs { std.os.Libc, std.tasks.Tasks } {
+    let a = entries[i].name
+    let b = entries[i+1].name
+    let c = entries[i+2].name
+    let d = entries[i+3].name
+    all { load_note(dir,a), load_note(dir,b), load_note(dir,c), load_note(dir,d) }
+}
+
 priv fn walk(dir: std.os.DirFd, prefix: str, depth: u64, opt: Options, mut t: Totals)
     needs { std.os.Libc, std.tasks.Tasks, std.sys.Stdio } fails { std.os.Errno, std.sys.IoError } {
     let entries = dir.list_dir()?
@@ -65,12 +78,12 @@ priv fn walk(dir: std.os.DirFd, prefix: str, depth: u64, opt: Options, mut t: To
         let entry = entries[i]
         i += 1
         // Batch only adjacent notes. Consume results in traversal order.
-        if opt.mode != .Scan && i + 2 < entries.len() && markdown(entry) && markdown(entries[i]) && markdown(entries[i+1]) && markdown(entries[i+2]) {
+        if opt.mode != .Scan && has_batch(entries, i - 1) {
             let a = entry.name
             let b = entries[i].name
             let c = entries[i+1].name
             let d = entries[i+2].name
-            let (ra, rb, rc, rd) = all { load_note(dir,a), load_note(dir,b), load_note(dir,c), load_note(dir,d) }
+            let (ra, rb, rc, rd) = load_batch(dir, entries, i - 1)
             finish_note(ra, "$prefix${printable(a)}", opt, mut t)?
             finish_note(rb, "$prefix${printable(b)}", opt, mut t)?
             finish_note(rc, "$prefix${printable(c)}", opt, mut t)?

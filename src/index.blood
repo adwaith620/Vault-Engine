@@ -28,6 +28,20 @@ priv fn collect(dir: std.os.DirFd, prefix: str, depth: u64, opt: Options, mut ca
     entries.sort_by { a, b => std.text.cmp(a.name, b.name) }
     let at: u64 = 0
     while at < entries.len() {
+        // A fresh build has no reusable entries. Later refreshes check each stamp first.
+        if cache.previous.records.is_empty() && has_batch(entries, at) {
+            let a = entries[at].name
+            let b = entries[at+1].name
+            let c = entries[at+2].name
+            let d = entries[at+3].name
+            let (ra, rb, rc, rd) = load_batch(dir, entries, at)
+            append_record("$prefix$a", ra, mut cache)?
+            append_record("$prefix$b", rb, mut cache)?
+            append_record("$prefix$c", rc, mut cache)?
+            append_record("$prefix$d", rd, mut cache)?
+            at += 4
+            continue
+        }
         let e = entries[at]
         at += 1
         let name = e.name
