@@ -92,3 +92,32 @@ priv fn refresh(store: std.os.DirFd, root: std.os.DirFd, opt: Options, mut t: To
         t.written = true
     }
 }
+
+priv fn use_index(opt: Options, mut t: Totals)
+    needs { std.os.Libc, std.tasks.Tasks, std.sys.Env, std.sys.Random, std.sys.Stdio } fails { std.os.Errno, std.sys.IoError } {
+    let root = checked_dir(opt.root, .None)?
+    defer std.os.DirFd.close_quiet(move root)
+    let id = dir_id(root)?
+    let store = checked_dir(opt.store, .Some(id))?
+    defer std.os.DirFd.close_quiet(move store)
+    let check = checked_dir(opt.root, .Some(dir_id(store)?))?
+    defer std.os.DirFd.close_quiet(move check)
+    if dir_id(check)? != id { fail std.os.Errno { code: std.os.EINVAL } }
+    for entry in store.list_dir()? {
+        if entry.kind != .File || (entry.name != FIRST && entry.name != SECOND && entry.name != "vault-engine.lock") {
+            fail std.os.Errno { code: std.os.EINVAL }
+        }
+        validate_file(std.sys.stat_meta(store.fstatat(entry.name, std.os.AT_SYMLINK_NOFOLLOW)?))?
+    }
+    if opt.mode is .Index { return refresh(store, root, opt, mut t)? }
+    let .Some(s) = read_index(store)? else { fail std.os.Errno { code: std.os.ENOENT } }
+    if s.root != id || s.rules != opt.ignored { fail std.os.Errno { code: std.os.EINVAL } }
+    t.dirs = s.dirs
+    for record in s.records {
+        t.files += 1
+        t.bytes += record.stamp.size
+        t.words += record.words
+        t.chars += record.chars
+        if opt.mode is .Search { search_text(record.body, printable(record.path), opt.query, mut t)? }
+    }
+}
