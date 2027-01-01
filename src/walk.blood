@@ -128,7 +128,13 @@ priv fn discover(dir: std.os.DirFd, name: str, path: str)
 
 priv struct Loaded {
     size: u64 = 0,
+    signature: Option<Stamp> = .None,
     text: Option<str> = .None,
+}
+
+priv fn try_stamp(first: std.sys.Stat, last: std.sys.Stat) -> Option<Stamp> {
+    if first != last { return .None }
+    .Some(stamp(last) ?? { return .None })
 }
 
 priv fn load_note(dir: std.os.DirFd, name: str) -> Loaded needs { std.os.Libc } {
@@ -150,6 +156,7 @@ priv fn load_note(dir: std.os.DirFd, name: str) -> Loaded needs { std.os.Libc } 
             offset += got
         }
         result.text = .Some(std.text.from_utf8(bytes)?)
+        result.signature = try_stamp(meta, std.sys.stat_meta(file.fstat()?))
         result
     } catch { std.os.Errno { .. } | std.Malformed { .. } => result }
 }
