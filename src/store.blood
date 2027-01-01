@@ -23,3 +23,52 @@ priv fn identity(st: std.sys.Stat) -> Identity fails { std.os.Errno } {
 priv fn stamp(st: std.sys.Stat) -> Stamp fails { std.os.Errno } {
     Stamp { id: identity(st)?, size: st.len, modified: st.modified.ns, changed: st.changed.ns }
 }
+
+priv fn dir_id(dir: std.os.DirFd) -> Identity needs { std.os.Libc } fails { std.os.Errno } {
+    identity(std.sys.stat_meta(dir.borrow().fstat()?))?
+}
+
+// Compare actual directory identities, including the ancestors of each endpoint.
+priv fn checked_dir(path: str, excluded: Option<Identity>) -> std.os.DirFd
+    needs { std.os.Libc, std.sys.Env } fails { std.os.Errno } {
+    let win = std.sys.host_is_windows()
+    let p = if win { path.replace("\\", "/") } else { path.clone() }
+    let start: u64 = 0
+    if win && p.len() >= 3 && std.text.is_ascii_alpha(p.byte(0)) && p.byte(1) == 58 && p.byte(2) == 47 {
+        start = 3
+    } else if !win && p.starts_with("/") && !p.starts_with("//") {
+        start = 1
+    } else { fail std.os.Errno { code: std.os.EINVAL } }
+    let parts = p[start..p.len()].clone().split("/")
+    if parts.len() > MAX_DEPTH { fail std.os.Errno { code: std.os.EINVAL } }
+    let base = std.os.DirFd.open_dir_nofollow(p[0..start].clone())?
+    descend_checked(move base, parts, 0, excluded)?
+}
+
+priv fn descend_checked(move dir: std.os.DirFd, parts: Vec<str>, i: u64, excluded: Option<Identity>) -> std.os.DirFd
+    needs { std.os.Libc } fails { std.os.Errno } {
+    let id = dir_id(dir) catch {
+        std.os.Errno { code } => {
+            std.os.DirFd.close_quiet(move dir)
+            fail std.os.Errno { code }
+        },
+    }
+    if excluded == .Some(id) {
+        std.os.DirFd.close_quiet(move dir)
+        fail std.os.Errno { code: std.os.EINVAL }
+    }
+    if i == parts.len() { return move dir }
+    let part = parts[i]
+    if part.is_empty() || part == "." { return descend_checked(move dir, parts, i + 1, excluded)? }
+    let child = try {
+        if !component(part) { fail std.os.Errno { code: std.os.EINVAL } }
+        dir.open_dir_at_nofollow(part)?
+    } catch {
+        std.os.Errno { code } => {
+            std.os.DirFd.close_quiet(move dir)
+            fail std.os.Errno { code }
+        },
+    }
+    std.os.DirFd.close_quiet(move dir)
+    descend_checked(move child, parts, i + 1, excluded)?
+}
