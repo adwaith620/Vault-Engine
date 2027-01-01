@@ -1,0 +1,52 @@
+namespace vault_engine
+
+test "Unicode scalar counts and whitespace runs" {
+    let t = Totals {}
+    count_text("a🙂\r\nb　c ", mut t)
+    assert t.words == 3
+    assert t.chars == 8
+}
+
+test "folded byte offset maps back to original" {
+    assert location("KABC Café", folded("aBc"))? == 3
+    assert location("Ένα Σ", folded("ς"))? == 7
+    assert location("ABC", "bc")? == 1
+    assert (location("Straße", folded("STRASSE")) ?? 999u64) == 999
+}
+
+test "bounded context and inert terminal controls" {
+    let s = ""
+    for _ in 0..120 { s.push("🙂") }
+    s.push("match")
+    let clip = snippet(s, 480)
+    assert clip.starts_with("…")
+    assert clip.ends_with("match")
+    assert clip.len() <= 60
+    assert printable("a\tb\n") == "a b "
+}
+
+test "one result per line across mixed endings" {
+    provide { std.sys.Stdio.Capture } {
+        let t = Totals {}
+        search_text("\r\nA a\rb\nA", "x", "a", mut t)?
+        assert t.matches == 2
+        assert std.sys.Stdio.Capture.stdout_text()? == "x:2:A a\nx:4:A\n"
+    }
+}
+
+test "reject unsafe components and incomplete arguments" {
+    for s in ["", ".", "..", "x/y", "x\\y", "x:y"] { assert !component(s) }
+    assert component("🙂.md")
+    assert options(["search","v",""]) is .None
+    assert options(["scan","v","--ignore"]) is .None
+    assert options(["stats","v","--ignore","x/y"]) is .None
+}
+
+test "additive ignores keep the defaults" {
+    let .Some(opt) = options(["scan",".","--ignore","drafts","--ignore","misc"]) else {
+        assert false
+        return
+    }
+    for x in [".GiT", ".obsidian", ".trash", "Drafts", "Misc"] { assert ignored(x, opt) }
+    assert !ignored("other", opt)
+}
