@@ -1,6 +1,6 @@
 # Vault Engine
 
-A read-only CLI for discovering Markdown, counting text and finding matching lines in a local vault. Phase 1 reads the filesystem on each invocation. There is no index, background process, network client or note editor.
+A read-only CLI for discovering Markdown, counting text and finding matching lines in a local vault. Phase 1.5 reads the filesystem on each invocation. There is no index, background process, network client or note editor.
 
 **Status** — Feasibility prototype. Verified on Windows 11 x64 with [Blood 0.0.30](https://github.com/anomalyco/blood/releases/tag/v0.0.30). Use synthetic fixtures while evaluating the pre-alpha toolchain and containment policy.
 
@@ -27,7 +27,7 @@ Alpha/深い/λ🙂.MD:2:Café needle
 
 | Command | Standard output |
 | --- | --- |
-| `scan ROOT` | One readable, single-link Markdown path per line, relative to ROOT |
+| `scan ROOT` | One metadata-verified, single-link Markdown path per line, relative to ROOT |
 | `stats ROOT` | Discovered files, listed subdirectories, words, Unicode scalar values, bytes, failures and elapsed microseconds |
 | `search ROOT QUERY` | `path:line:snippet` once per matching line, one-based, in sorted depth-first order |
 
@@ -48,6 +48,8 @@ blood build -o bin/vault-engine.exe
 .\bench\measure.ps1
 ```
 
+On Windows, run `./tests/races.ps1` with symlink creation enabled to exercise concurrent replacements. A file can appear in scan even when a data lock prevents reading its body.
+
 The scripts create unique synthetic folders under the system temporary directory by default. Use `-Scratch` with an existing local scratch directory to choose a different location. They leave generated data there for inspection. The CLI tests create links, including a junction loop on Windows. Avoid recursive tools that follow links.
 
-[Setup and compiler findings](docs/setup.md) · [Architecture](docs/architecture.md) · [Measurements](bench/results.md) · [Roadmap](docs/roadmap.md) · [MIT license](LICENSE)
+[Setup and compiler findings](docs/setup.md) · [Architecture](docs/architecture.md) · [Phase 1 baseline](bench/results.md) · [Phase 1.5 measurements](bench/phase15.md) · [Roadmap](docs/roadmap.md) · [MIT license](LICENSE)

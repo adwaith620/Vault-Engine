@@ -4,10 +4,10 @@ Verified on 2027-01-01 with [Anomaly's v0.0.30 release](https://github.com/anoma
 
 ## Reuse the local toolchain
 
-Run from the repository root. The following paths are relative to your local toolchain directory and apply only to the current PowerShell process. The executable runs without these build tools.
+Run from the repository root. Select the parent of your sdk and llvm directories. The environment variables below apply only to this session. The executable runs without these build tools.
 
 ```powershell
-$tools = (Resolve-Path <local-toolchain-directory>).Path
+$tools = (Resolve-Path (Read-Host "Toolchain directory")).Path
 $env:PATH = "$tools\sdk\bin;$tools\llvm\bin;$env:PATH"
 $env:BLOOD_CC = "$tools\llvm\bin\clang.exe"
 blood --version
