@@ -1,6 +1,6 @@
 # Vault Engine
 
-A read-only CLI for discovering Markdown, counting text and finding matching lines in a local vault. The CLI reads the filesystem on each invocation. There is no index, background process, network client or note editor.
+A read-only CLI for discovering Markdown, counting text and finding matching lines in a local vault. Direct commands read the filesystem on each invocation. Phase 2 adds optional persistent snapshots in a separate private directory.
 
 **Status** — Feasibility prototype. Verified on Windows 11 x64 with [Blood 0.0.30](https://github.com/anomalyco/blood/releases/tag/v0.0.30). Use synthetic fixtures while evaluating the pre-alpha toolchain and containment policy.
 
@@ -23,10 +23,26 @@ Alpha/same.md:2:title: Café
 Alpha/深い/λ🙂.MD:2:Café needle
 ```
 
+## Persistent index
+
+Choose an existing, empty directory outside the vault. Use absolute local paths for both arguments. This example uses the synthetic fixture and a new temporary store.
+
+```powershell
+$root = (Resolve-Path tests/fixtures/vault).Path
+$store = (New-Item -Type Directory (Join-Path ([IO.Path]::GetTempPath()) "ve-$([guid]::NewGuid())")).FullName
+.\bin\vault-engine.exe index $root $store
+.\bin\vault-engine.exe stats $root --index $store
+.\bin\vault-engine.exe search $root "CAFÉ" --index $store
+.\bin\vault-engine.exe index $root $store
+```
+
+Refresh with the same index command after changes. Indexed queries use the last complete snapshot. Keep the same ordered ignore rules for all operations. The store contains plaintext copies of notes, including the previous generation. Protect it like the source vault. See [index design](docs/index.md) and [benchmark results](bench/index.md).
+
 ## Command contract
 
 | Command | Standard output |
 | --- | --- |
+| `index ABS_ROOT ABS_STORE` | Refresh counts, bodies read and reused, publication status and elapsed microseconds |
 | `scan ROOT` | One metadata-verified, single-link Markdown path per line, relative to ROOT |
 | `stats ROOT` | Discovered files, listed subdirectories, words, Unicode scalar values, bytes, failures and elapsed microseconds |
 | `search ROOT QUERY` | `path:line:snippet` once per matching line, one-based, in sorted depth-first order |
@@ -45,6 +61,8 @@ blood lint
 blood test --engine native
 blood build -o bin/vault-engine.exe
 .\tests\cli.ps1
+.\tests\index.ps1
+.\bench\index.ps1
 .\bench\measure.ps1
 ```
 

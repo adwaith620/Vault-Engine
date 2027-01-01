@@ -1,12 +1,14 @@
 # Proposed roadmap
 
-Only Phase 1 is implemented. Each subsequent stage needs separate approval.
+Phase 2 implements persistent incremental snapshots. Later stages need separate approval.
 
 ## 1. Validate the baseline
 
 Reproduce fresh-file and repeat timings on local Windows storage. Separate directory enumeration, metadata opens, text processing and output costs. Keep host protection settings intact. Test rename races, deep trees, case-sensitive volumes, placeholder policies, large Unicode lines and inaccessible directories. Recheck on a second operating system. Compare an equivalent Rust command set only after defining identical exclusions, folding, failure policy, output volume and cache methodology.
 
 ## 2. Persist a minimal index
+
+Implemented in [Phase 2](index.md). The current design reuses unchanged records and publishes complete generations. Future improvements include bounded streaming and faster refreshes.
 
 After the safety review, evaluate an explicitly selected private data path outside the vault. Version the schema and record relative paths, stable file identity, sizes, times and change evidence. Reconcile additions, edits, renames, deletions and interrupted updates transactionally. Retain a direct scan as the correctness oracle. Require repeat runs on an unchanged synthetic vault to avoid rereading unaffected bodies and recover safely from an interrupted rebuild.
 

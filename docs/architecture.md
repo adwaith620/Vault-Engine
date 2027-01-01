@@ -1,5 +1,7 @@
 # Direct scan architecture
 
+This page covers direct scans. See [persistent snapshots](index.md) for indexed commands.
+
 ## Request lifecycle
 
 `main.blood` parses a bounded command shape, starts a monotonic timer and formats counters. `walk.blood` owns traversal, opens, size checks and recovery. `text.blood` counts or searches one note at a time. There is no retained corpus, cache, server or database. This keeps invalidation and persistence out of the initial correctness baseline.
