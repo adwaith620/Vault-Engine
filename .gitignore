@@ -13,3 +13,8 @@
 *.log
 .DS_Store
 Thumbs.db
+
+vault-engine.a
+vault-engine.b
+vault-engine.lock
+vault-engine.pending
