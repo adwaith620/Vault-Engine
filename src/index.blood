@@ -1,0 +1,72 @@
+namespace vault_engine
+
+priv struct Cache {
+    previous: Snapshot,
+    lookup: std.SecureMap<str, u64>,
+    next: Snapshot,
+    reused: u64 = 0,
+    read: u64 = 0,
+    bytes: u64 = 0,
+}
+
+priv fn prepare(old: Option<Snapshot>, root: Identity, rules: Vec<str>) -> Cache
+    needs { std.sys.Random } fails { std.os.Errno, std.sys.IoError } {
+    let empty = Snapshot { version: 1, generation: 0, root, rules: rules.clone(), dirs: 0, records: [] }
+    let previous = (old ?? empty).clone()
+    if previous.root != root || previous.rules != rules { fail std.os.Errno { code: std.os.EINVAL } }
+    empty.generation = previous.generation
+    let lookup = std.SecureMap.new<str, u64>()?
+    for i in 0..previous.records.len() {
+        lookup.insert(previous.records[i].path.clone(), i)
+    }
+    Cache { previous, lookup, next: empty }
+}
+
+priv fn collect(dir: std.os.DirFd, prefix: str, depth: u64, opt: Options, mut cache: Cache)
+    needs { std.os.Libc, std.tasks.Tasks } fails { std.os.Errno } {
+    let entries = dir.list_dir()?
+    entries.sort_by { a, b => std.text.cmp(a.name, b.name) }
+    let at: u64 = 0
+    while at < entries.len() {
+        let e = entries[at]
+        at += 1
+        let name = e.name
+        if e.kind is .Dir && !ignored(name, opt) {
+            if depth >= MAX_DEPTH || !component(name) { fail std.os.Errno { code: std.os.EINVAL } }
+            let child = dir.open_dir_at_nofollow(name)?
+            defer std.os.DirFd.close_quiet(move child)
+            cache.next.dirs += 1
+            collect(child, "$prefix$name/", depth + 1, opt, mut cache)?
+        } else if markdown(e) {
+            if !component(name) { fail std.os.Errno { code: std.os.EINVAL } }
+            let path = "$prefix$name"
+            let meta = std.sys.stat_meta(dir.fstatat(name, std.os.AT_SYMLINK_NOFOLLOW)?)
+            validate_file(meta)?
+            let sig = stamp(meta)?
+            if cache.lookup.get_cloned_str(path) is .Some(i) && cache.previous.records[i].stamp == sig {
+                cache.next.records.push(cache.previous.records[i].clone())
+                cache.reused += 1
+                add_size(sig.size, mut cache)?
+            } else {
+                let note = load_note(dir, name)
+                if note.signature != .Some(sig) { fail std.os.Errno { code: std.os.EINVAL } }
+                append_record(path, note, mut cache)?
+            }
+        }
+    }
+}
+
+priv fn add_size(size: u64, mut cache: Cache) fails { std.os.Errno } {
+    if size > MAX_BYTES || size > MAX_INDEX - cache.bytes { fail std.os.Errno { code: std.os.EINVAL } }
+    cache.bytes += size
+}
+
+priv fn append_record(path: str, note: Loaded, mut cache: Cache) fails { std.os.Errno } {
+    let .Some(sig) = note.signature else { fail std.os.Errno { code: std.os.EINVAL } }
+    let .Some(body) = note.text else { fail std.os.Errno { code: std.os.EINVAL } }
+    add_size(sig.size, mut cache)?
+    let t = Totals {}
+    count_text(body, mut t)
+    cache.next.records.push(Record { path: path.clone(), stamp: sig, body: body.clone(), words: t.words, chars: t.chars })
+    cache.read += 1
+}

@@ -4,7 +4,7 @@ Package {
     entry: "vault_engine.main"
     src: "src"
     toolchain: "0.0.30"
-    caps: [.Env, .Stdio, .Fs, .Clock, .Scheduler]
+    caps: [.Env, .Stdio, .Fs, .Clock, .Scheduler, .Random]
     // Blood's own descriptor APIs require Libc. No external symbols or libraries.
     ffi: Ffi {}
 }
