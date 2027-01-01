@@ -15,6 +15,25 @@ priv struct Stamp {
     changed: i64,
 }
 
+@derive(std.Json, Eq)
+priv struct Record {
+    path: str,
+    stamp: Stamp,
+    body: str,
+    words: u64,
+    chars: u64,
+}
+
+@derive(std.Json, Eq)
+priv struct Snapshot {
+    version: u64,
+    generation: u64,
+    root: Identity,
+    rules: Vec<str>,
+    dirs: u64,
+    records: Vec<Record>,
+}
+
 priv fn identity(st: std.sys.Stat) -> Identity fails { std.os.Errno } {
     let .Some(id) = st.file_id() else { fail std.os.Errno { code: std.os.EINVAL } }
     Identity { dev: id.dev, low: id.low, high: id.high }
@@ -71,4 +90,20 @@ priv fn descend_checked(move dir: std.os.DirFd, parts: Vec<str>, i: u64, exclude
     }
     std.os.DirFd.close_quiet(move dir)
     descend_checked(move child, parts, i + 1, excluded)?
+}
+
+priv fn encode_index(s: Snapshot) -> str {
+    let data = std.json.encode(s)
+    "VE1 ${std.hash.crc32(data)}\n$data"
+}
+
+priv fn decode_index(text: str) -> Snapshot fails { std.os.Errno } {
+    let pos = text.find("\n") ?? 0
+    if pos < 5 || pos > 14 || !text.starts_with("VE1 ") { fail std.os.Errno { code: std.os.EINVAL } }
+    let data = text[pos+1..text.len()]
+    let sum = std.hash.crc32(data)
+    if text[0..pos] != "VE1 $sum" { fail std.os.Errno { code: std.os.EINVAL } }
+    let s = std.json.decode<Snapshot>(data) catch { _ => { fail std.os.Errno { code: std.os.EINVAL } } }
+    if s.version != 1 { fail std.os.Errno { code: std.os.EINVAL } }
+    s
 }
