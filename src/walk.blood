@@ -15,7 +15,7 @@ priv fn ignored(name: str, opt: Options) -> bool {
 }
 
 priv fn visit_root(opt: Options, mut t: Totals)
-    needs { std.os.Libc, std.sys.Env, std.sys.Stdio } fails { std.os.Errno, std.sys.IoError } {
+    needs { std.os.Libc, std.tasks.Tasks, std.sys.Env, std.sys.Stdio } fails { std.os.Errno, std.sys.IoError } {
     let win = std.sys.host_is_windows()
     let path = if win { opt.root.replace("\\", "/") } else { opt.root.clone() }
     let anchor = "."
@@ -37,7 +37,7 @@ priv fn visit_root(opt: Options, mut t: Totals)
 
 // Check every user-supplied component, including the ancestors of the root.
 priv fn descend(dir: std.os.DirFd, parts: Vec<str>, index: u64, opt: Options, mut t: Totals)
-    needs { std.os.Libc, std.sys.Stdio } fails { std.os.Errno, std.sys.IoError } {
+    needs { std.os.Libc, std.tasks.Tasks, std.sys.Stdio } fails { std.os.Errno, std.sys.IoError } {
     if index == parts.len() { return walk(dir, "", 0, opt, mut t)? }
     let part = parts[index]
     if part.is_empty() || part == "." { return descend(dir, parts, index + 1, opt, mut t)? }
@@ -48,7 +48,7 @@ priv fn descend(dir: std.os.DirFd, parts: Vec<str>, index: u64, opt: Options, mu
 }
 
 priv fn child_dir(dir: std.os.DirFd, name: str, path: str, depth: u64, opt: Options, mut t: Totals)
-    needs { std.os.Libc, std.sys.Stdio } fails { std.os.Errno, std.sys.IoError } {
+    needs { std.os.Libc, std.tasks.Tasks, std.sys.Stdio } fails { std.os.Errno, std.sys.IoError } {
     if depth >= MAX_DEPTH { fail std.os.Errno { code: std.os.EINVAL } }
     let child = dir.open_dir_at_nofollow(name)?
     defer std.os.DirFd.close_quiet(move child)
@@ -56,11 +56,28 @@ priv fn child_dir(dir: std.os.DirFd, name: str, path: str, depth: u64, opt: Opti
 }
 
 priv fn walk(dir: std.os.DirFd, prefix: str, depth: u64, opt: Options, mut t: Totals)
-    needs { std.os.Libc, std.sys.Stdio } fails { std.os.Errno, std.sys.IoError } {
+    needs { std.os.Libc, std.tasks.Tasks, std.sys.Stdio } fails { std.os.Errno, std.sys.IoError } {
     let entries = dir.list_dir()?
     if depth > 0 { t.dirs += 1 }
     entries.sort_by { a, b => std.text.cmp(a.name, b.name) }
-    for entry in entries {
+    let i: u64 = 0
+    while i < entries.len() {
+        let entry = entries[i]
+        i += 1
+        // Batch only adjacent notes. Consume results in traversal order.
+        if opt.mode != .Scan && i + 2 < entries.len() && markdown(entry) && markdown(entries[i]) && markdown(entries[i+1]) && markdown(entries[i+2]) {
+            let a = entry.name
+            let b = entries[i].name
+            let c = entries[i+1].name
+            let d = entries[i+2].name
+            let (ra, rb, rc, rd) = all { load_note(dir,a), load_note(dir,b), load_note(dir,c), load_note(dir,d) }
+            finish_note(ra, "$prefix${printable(a)}", opt, mut t)?
+            finish_note(rb, "$prefix${printable(b)}", opt, mut t)?
+            finish_note(rc, "$prefix${printable(c)}", opt, mut t)?
+            finish_note(rd, "$prefix${printable(d)}", opt, mut t)?
+            i += 3
+            continue
+        }
         let name = entry.name
         let path = "$prefix${printable(name)}"
         if entry.kind is .Dir && !ignored(name, opt) {
@@ -74,12 +91,16 @@ priv fn walk(dir: std.os.DirFd, prefix: str, depth: u64, opt: Options, mut t: To
                 },
                 _ => ?,
             }
-        } else if entry.kind is .File && std.text.ascii_lower_str(name).ends_with(".md") {
+        } else if markdown(entry) {
+            if opt.mode != .Scan {
+                finish_note(load_note(dir, name), path, opt, mut t)?
+                continue
+            }
             t.files += 1
             try {
-                note(dir, name, path, opt, mut t)?
+                discover(dir, name, path)?
             } catch {
-                std.os.Errno { .. } | std.Malformed { .. } => {
+                std.os.Errno { .. } => {
                     t.failed += 1
                     std.sys.Stdio.write_err_bytes("Skipped file: $path\n")?
                 },
@@ -89,34 +110,58 @@ priv fn walk(dir: std.os.DirFd, prefix: str, depth: u64, opt: Options, mut t: To
     }
 }
 
+priv fn markdown(entry: std.sys.DirEntry) -> bool {
+    entry.kind is .File && std.text.ascii_lower_str(entry.name).ends_with(".md")
+}
+
 priv fn validate_file(meta: std.sys.Stat) fails { std.os.Errno } {
     if meta.kind != .File || meta.nlink != 1 { fail std.os.Errno { code: std.os.EINVAL } }
 }
 
-priv fn note(dir: std.os.DirFd, name: str, path: str, opt: Options, mut t: Totals)
-    needs { std.os.Libc, std.sys.Stdio } fails { std.os.Errno, std.Malformed, std.sys.IoError } {
+priv fn discover(dir: std.os.DirFd, name: str, path: str)
+    needs { std.os.Libc, std.sys.Stdio } fails { std.os.Errno, std.sys.IoError } {
     if !component(name) { fail std.os.Errno { code: std.os.EINVAL } }
-    // Discovery needs only metadata. Content commands validate the handle they read.
-    if opt.mode is .Scan {
-        let st = dir.fstatat(name, std.os.AT_SYMLINK_NOFOLLOW)?
-        validate_file(std.sys.stat_meta(st))?
-        return std.sys.Stdio.write_out("$path\n")?
+    let st = dir.fstatat(name, std.os.AT_SYMLINK_NOFOLLOW)?
+    validate_file(std.sys.stat_meta(st))?
+    std.sys.Stdio.write_out("$path\n")?
+}
+
+priv struct Loaded {
+    size: u64 = 0,
+    text: Option<str> = .None,
+}
+
+priv fn load_note(dir: std.os.DirFd, name: str) -> Loaded needs { std.os.Libc } {
+    let result = Loaded {}
+    try {
+        if !component(name) { return result }
+        let flags = std.os.O_RDONLY | std.os.o_nofollow() | std.os.O_NONBLOCK
+        let file = dir.open_at_bytes(std.bytes.of_str(name), flags, 0)?
+        defer std.os.close_quiet(move file)
+        let meta = std.sys.stat_meta(file.fstat()?)
+        validate_file(meta)?
+        result.size = meta.len
+        if meta.len > MAX_BYTES { fail std.os.Errno { code: std.os.EINVAL } }
+        let bytes: Vec<u8> = Vec.filled(meta.len, 0)
+        let offset: u64 = 0
+        while offset < meta.len {
+            let got = file.read(mut bytes.items.slice_mut(offset, meta.len))?
+            if got == 0 { fail std.os.Errno { code: std.os.EINVAL } }
+            offset += got
+        }
+        result.text = .Some(std.text.from_utf8(bytes)?)
+        result
+    } catch { std.os.Errno { .. } | std.Malformed { .. } => result }
+}
+
+priv fn finish_note(result: Loaded, path: str, opt: Options, mut t: Totals) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    t.files += 1
+    t.bytes += result.size
+    let .Some(text) = result.text else {
+        t.failed += 1
+        std.sys.Stdio.write_err_bytes("Skipped file: $path\n")?
+        return
     }
-    let flags = std.os.O_RDONLY | std.os.o_nofollow() | std.os.O_NONBLOCK
-    let file = dir.open_at_bytes(std.bytes.of_str(name), flags, 0)?
-    defer std.os.close_quiet(move file)
-    let meta = std.sys.stat_meta(file.fstat()?)
-    validate_file(meta)?
-    t.bytes += meta.len
-    if meta.len > MAX_BYTES { fail std.os.Errno { code: std.os.EINVAL } }
-    let bytes: Vec<u8> = Vec.filled(meta.len, 0)
-    let offset: u64 = 0
-    while offset < meta.len {
-        let got = file.read(mut bytes.items.slice_mut(offset, meta.len))?
-        if got == 0 { fail std.os.Errno { code: std.os.EINVAL } }
-        offset += got
-    }
-    let text = std.text.from_utf8(bytes)?
     if opt.mode is .Stats { count_text(text, mut t) }
     else { search_text(text, path, opt.query, mut t)? }
 }
