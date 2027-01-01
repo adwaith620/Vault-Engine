@@ -1,0 +1,94 @@
+namespace vault_engine
+
+priv const HELP: str = "vault-engine 0.1.0\n  vault-engine --help | --version\n  vault-engine scan ROOT [--ignore NAME]...\n  vault-engine stats ROOT [--ignore NAME]...\n  vault-engine search ROOT QUERY [--ignore NAME]...\nLocal UTF-8 Markdown only. Use a local drive path or relative path without '..'.\n"
+
+@derive(Copy, Eq)
+priv enum Mode { Scan, Stats, Search }
+
+priv struct Options {
+    mode: Mode,
+    root: str,
+    ignored: Vec<str>,
+    query: str,
+}
+
+@derive(Copy)
+priv struct Totals {
+    files: u64 = 0,
+    dirs: u64 = 0,
+    words: u64 = 0,
+    chars: u64 = 0,
+    bytes: u64 = 0,
+    failed: u64 = 0,
+    dir_errors: u64 = 0,
+    matches: u64 = 0,
+}
+
+priv fn options(args: Vec<str>) -> Option<Options> {
+    if args.len() < 2 || args[1].is_empty() { return .None }
+    let mode: Mode = match args[0] {
+        "scan" => .Scan,
+        "stats" => .Stats,
+        "search" => .Search,
+        _ => { return .None },
+    }
+    let i: u64 = 2
+    let query = ""
+    if mode is .Search {
+        if args.len() < 3 || args[2].is_empty() || args[2].contains("\n") || args[2].contains("\r") {
+            return .None
+        }
+        query = folded(args[2])
+        i += 1
+    }
+    let ignored: Vec<str> = [".git", ".obsidian", ".trash"]
+    while i < args.len() {
+        if args[i] != "--ignore" || i + 1 >= args.len() || !component(args[i + 1]) { return .None }
+        ignored.push(args[i + 1].clone())
+        i += 2
+    }
+    .Some(Options { mode, root: args[1].clone(), ignored, query })
+}
+
+priv fn report(mode: Mode, t: Totals, us: u64) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let errors = "failed_files=${t.failed} failed_directories=${t.dir_errors}"
+    if mode is .Stats {
+        std.sys.Stdio.write_out("markdown_files=${t.files}\ndirectories=${t.dirs}\nwords=${t.words}\ncharacters=${t.chars}\nbytes=${t.bytes}\n$errors\nscan_us=$us\n")?
+    } else if mode is .Scan {
+        std.sys.Stdio.write_err_bytes("markdown_files=${t.files} $errors scan_us=$us\n")?
+    } else {
+        std.sys.Stdio.write_err_bytes("matching_lines=${t.matches} $errors search_us=$us\n")?
+    }
+}
+
+priv fn run(args: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Clock, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    if args.len() == 1 && args[0] == "--help" {
+        std.sys.Stdio.write_out(HELP)?
+        return 0
+    }
+    if args.len() == 1 && args[0] == "--version" {
+        std.sys.Stdio.write_out("vault-engine 0.1.0\n")?
+        return 0
+    }
+    let .Some(opt) = options(args) else {
+        std.sys.Stdio.write_err_bytes(HELP)?
+        return 2
+    }
+    let timer = std.time.Timer.start()
+    let totals = Totals {}
+    try {
+        visit_root(opt, mut totals)?
+    } catch {
+        std.os.Errno { .. } => {
+            std.sys.Stdio.write_err_bytes("Cannot open local root safely. Check path and permissions.\n")?
+            return 2
+        },
+        _ => ?,
+    }
+    report(opt.mode, totals, timer.elapsed_ns() / 1000)?
+    if totals.failed + totals.dir_errors > 0 { 1 } else { 0 }
+}
+
+pub fn main() -> u8 needs { std.os.Libc, std.sys.Clock, std.sys.Stdio, std.sys.Env } {
+    run(std.os.args()) ?? 2
+}

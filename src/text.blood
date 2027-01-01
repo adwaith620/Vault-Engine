@@ -1,0 +1,68 @@
+namespace vault_engine
+
+priv fn count_text(text: str, mut t: Totals) {
+    let inside = false
+    for c in text.chars() {
+        let word = !std.text.is_whitespace(c)
+        if word && !inside { t.words += 1 }
+        inside = word
+        t.chars += 1
+    }
+}
+
+priv fn folded(s: str) -> str {
+    let out = ""
+    for c in s.chars() { std.text.push_char(mut out, std.text.fold_char(c)) }
+    out
+}
+
+// Simple folding preserves scalar counts but may change UTF-8 byte lengths.
+priv fn location(line: str, query: str) -> u64 fails { NotFound } {
+    if std.text.is_ascii(line) { return std.text.find_fold_from(line, query, 0)? }
+    let lower = folded(line)
+    let pos = lower.find(query)?
+    let n = std.text.char_count(lower[0..pos])
+    let at: u64 = 0
+    for _ in 0..n { at += std.text.scalar_len(line.byte(at)) }
+    at
+}
+
+// Flatten terminal controls, directional overrides and embedded line separators.
+priv fn printable(text: str) -> str {
+    let out = ""
+    for c in text.chars() {
+        if c < 32 || (c >= 127 && c <= 159) || (c >= 8232 && c <= 8238) || (c >= 8294 && c <= 8297) {
+            out.push(" ")
+        } else {
+            std.text.push_char(mut out, c)
+        }
+    }
+    out
+}
+
+priv fn snippet(line: str, at: u64) -> str {
+    let start: u64 = if at > 48 { line.floor_char_boundary(at - 48) } else { 0 }
+    let end = if line.len() - at > 144 { line.floor_char_boundary(at + 144) } else { line.len() }
+    let out = if start > 0 { "…" } else { "" }
+    out.push(printable(line[start..end]))
+    if end < line.len() { out.push("…") }
+    out
+}
+
+priv fn search_text(text: str, path: str, query: str, mut t: Totals) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let start: u64 = 0
+    let number: u64 = 1
+    while start < text.len() {
+        let end = std.bytes.find_byte2(text, start, text.len(), 10, 13)
+        let line = text[start..end]
+        let at = location(line, query) ?? std.u64.MAX
+        if at != std.u64.MAX {
+            std.sys.Stdio.write_out("$path:$number:${snippet(line, at)}\n")?
+            t.matches += 1
+        }
+        if end == text.len() { break }
+        start = end + 1
+        if text.byte(end) == 13 && start < text.len() && text.byte(start) == 10 { start += 1 }
+        number += 1
+    }
+}

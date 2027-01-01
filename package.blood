@@ -1,0 +1,10 @@
+Package {
+    name: "vault_engine"
+    version: "0.1.0"
+    entry: "vault_engine.main"
+    src: "src"
+    toolchain: "0.0.30"
+    caps: [.Env, .Stdio, .Fs, .Clock]
+    // Blood's own descriptor APIs require Libc. No external symbols or libraries.
+    ffi: Ffi {}
+}
