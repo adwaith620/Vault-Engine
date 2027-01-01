@@ -66,6 +66,8 @@ try {
 $guard = Invoke-EngineProcess @('search',$root,'OUTSIDE_CANARY')
 Assert-Case ($guard.Code -eq 0 -and $guard.Out.Length -eq 0) 'no loops or link traversal'
 $null = New-Item -ItemType HardLink -Path "$root/hard.md" -Target "$outside/out.md"
+$discovery = Invoke-EngineProcess @('scan',$root)
+Assert-Case ($discovery.Code -eq 1 -and $discovery.Err.Contains('hard.md') -and !$discovery.Out.Contains('hard.md') -and !$discovery.Out.Contains('link.md')) 'metadata rejects links'
 $hard = Invoke-EngineProcess @('search',$root,'OUTSIDE_CANARY')
 Assert-Case ($hard.Code -eq 1 -and $hard.Err.Contains('hard.md') -and !$hard.Out) 'hard link rejected'
 $edge = New-Item -ItemType Directory "$area/edge"
@@ -74,6 +76,8 @@ $edge = New-Item -ItemType Directory "$area/edge"
 [IO.File]::WriteAllText("$edge/busy.md",'LOCKED_CANARY')
 $lock = [IO.File]::Open("$edge/busy.md",'Open','ReadWrite','None')
 try {
+    $lockedScan = Invoke-EngineProcess @('scan',$edge)
+    Assert-Case ($lockedScan.Code -eq 0 -and $lockedScan.Out.Contains('busy.md')) 'Windows metadata accessible during data lock'
     $mixed = Invoke-EngineProcess @('search',$edge,'latematch')
     Assert-Case ($mixed.Code -eq 1 -and $mixed.Err.Contains('bad.md') -and $mixed.Err.Contains('busy.md') -and $mixed.Err.Contains('failed_files=2')) 'bad UTF-8 and locked file'
     Assert-Case ($mixed.Out.Contains('lateMATCH') -and !$mixed.Out.Contains("`e") -and $mixed.Out.Length -lt 225) 'long line and terminal controls'

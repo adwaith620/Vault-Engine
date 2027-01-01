@@ -89,16 +89,25 @@ priv fn walk(dir: std.os.DirFd, prefix: str, depth: u64, opt: Options, mut t: To
     }
 }
 
+priv fn validate_file(meta: std.sys.Stat) fails { std.os.Errno } {
+    if meta.kind != .File || meta.nlink != 1 { fail std.os.Errno { code: std.os.EINVAL } }
+}
+
 priv fn note(dir: std.os.DirFd, name: str, path: str, opt: Options, mut t: Totals)
     needs { std.os.Libc, std.sys.Stdio } fails { std.os.Errno, std.Malformed, std.sys.IoError } {
     if !component(name) { fail std.os.Errno { code: std.os.EINVAL } }
+    // Discovery needs only metadata. Content commands validate the handle they read.
+    if opt.mode is .Scan {
+        let st = dir.fstatat(name, std.os.AT_SYMLINK_NOFOLLOW)?
+        validate_file(std.sys.stat_meta(st))?
+        return std.sys.Stdio.write_out("$path\n")?
+    }
     let flags = std.os.O_RDONLY | std.os.o_nofollow() | std.os.O_NONBLOCK
     let file = dir.open_at_bytes(std.bytes.of_str(name), flags, 0)?
     defer std.os.close_quiet(move file)
     let meta = std.sys.stat_meta(file.fstat()?)
-    if meta.kind != .File || meta.nlink != 1 { fail std.os.Errno { code: std.os.EINVAL } }
+    validate_file(meta)?
     t.bytes += meta.len
-    if opt.mode is .Scan { return std.sys.Stdio.write_out("$path\n")? }
     if meta.len > MAX_BYTES { fail std.os.Errno { code: std.os.EINVAL } }
     let bytes: Vec<u8> = Vec.filled(meta.len, 0)
     let offset: u64 = 0
